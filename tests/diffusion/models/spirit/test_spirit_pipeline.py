@@ -1,0 +1,86 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from vllm_omni.diffusion.models.spirit.config import CAMERA_KEYS, STATE_KEY, SpiritInferenceContract
+from vllm_omni.diffusion.models.spirit.pipeline_spirit import SpiritPipeline
+
+
+class _SpyPolicy:
+    def __init__(self, *, dtype=torch.float32, nonfinite=False):
+        self.calls = []
+        self.dtype = dtype
+        self.nonfinite = nonfinite
+
+    def select_action(self, batch, *, noise):
+        self.calls.append((batch, noise))
+        actions = torch.arange(60 * 14, dtype=torch.float32).reshape(1, 60, 14).to(self.dtype)
+        if self.nonfinite:
+            actions[0, 0, 0] = float("nan")
+        return actions
+
+
+def _pipeline(dtype=torch.float32, *, nonfinite=False):
+    pipeline = object.__new__(SpiritPipeline)
+    torch.nn.Module.__init__(pipeline)
+    pipeline._device = torch.device("cpu")
+    pipeline._torch_dtype = dtype
+    pipeline.contract = SpiritInferenceContract()
+    pipeline.model = _SpyPolicy(dtype=dtype, nonfinite=nonfinite)
+    return pipeline
+
+
+def _request(extra_args, *, steps=10):
+    return SimpleNamespace(sampling_params=SimpleNamespace(num_inference_steps=steps, extra_args=extra_args))
+
+
+def _observation():
+    return {
+        **{key: np.zeros((1, 3, 240, 320), dtype=np.float32) for key in CAMERA_KEYS},
+        STATE_KEY: np.zeros((1, 14), dtype=np.float32),
+        "task": "place all the clutter on the desk into the white box",
+        "robot_type": "Franka",
+    }
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_returns_float32_chunk_and_preserves_fixed_noise(dtype):
+    pipeline = _pipeline(dtype)
+    noise = torch.arange(60 * 32, dtype=torch.float32).reshape(1, 60, 32) / 100
+    before = noise.clone()
+    output = pipeline.forward(_request({"robot_obs": _observation(), "noise": noise}))
+
+    assert len(pipeline.model.calls) == 1
+    assert output.output["actions"].shape == (60, 14)
+    assert output.output["actions"].dtype == np.float32
+    expected = torch.arange(60 * 14, dtype=torch.float32).to(dtype).float().reshape(60, 14).numpy()
+    np.testing.assert_array_equal(output.output["actions"], expected)
+    torch.testing.assert_close(noise, before, rtol=0, atol=0)
+    assert pipeline.model.calls[0][0][STATE_KEY].shape == (1, 14)
+    assert pipeline.model.calls[0][0]["task"] == [_observation()["task"]]
+
+
+def test_missing_observation_returns_error_without_calling_policy():
+    pipeline = _pipeline()
+    output = pipeline.forward(_request({}))
+    assert "robot_obs" in output.error
+    assert pipeline.model.calls == []
+
+
+def test_rejects_changed_sampling_steps_before_policy_call():
+    with pytest.raises(ValueError, match="10 denoising steps"):
+        _pipeline().forward(_request({"robot_obs": _observation()}, steps=4))
+
+
+def test_rejects_missing_camera_before_policy_call():
+    observation = _observation()
+    observation.pop(CAMERA_KEYS[1])
+    with pytest.raises(ValueError, match=CAMERA_KEYS[1]):
+        _pipeline().forward(_request({"robot_obs": observation}))
+
+
+def test_rejects_nonfinite_policy_output():
+    with pytest.raises(RuntimeError, match="non-finite actions"):
+        _pipeline(nonfinite=True).forward(_request({"robot_obs": _observation()}))

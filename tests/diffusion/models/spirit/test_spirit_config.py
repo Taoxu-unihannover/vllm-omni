@@ -1,8 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+
 from types import SimpleNamespace
 
 import pytest
 
 from vllm_omni.diffusion.models.spirit.config import SpiritInferenceContract
+
+pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
 
 
 def _config(**overrides):
@@ -34,6 +39,4 @@ def test_rejects_checkpoint_with_different_contract(field, value):
 
 def test_rejects_different_action_feature_width():
     with pytest.raises(ValueError, match="action_feature.shape"):
-        SpiritInferenceContract().validate_policy_config(
-            _config(action_feature=SimpleNamespace(shape=(32,)))
-        )
+        SpiritInferenceContract().validate_policy_config(_config(action_feature=SimpleNamespace(shape=(32,))))

@@ -1,8 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+
 from types import SimpleNamespace
 
 import pytest
 
 from vllm_omni.diffusion.models.spirit.reference.utils.vlm_utils import _chat_token_ids
+
+pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
 
 
 def test_accepts_legacy_plain_token_list():

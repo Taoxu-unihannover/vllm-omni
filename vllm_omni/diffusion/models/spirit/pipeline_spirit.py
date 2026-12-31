@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
 """Spirit-v1.5 flow-matching action pipeline for vLLM-Omni."""
 
 from __future__ import annotations
@@ -70,8 +71,8 @@ class SpiritPipeline(nn.Module):
     @staticmethod
     def _resolve_dtype(od_config: OmniDiffusionConfig) -> torch.dtype:
         configured = od_config.dtype
-        resolved = configured if isinstance(configured, torch.dtype) else getattr(
-            torch, str(configured).split(".")[-1], None
+        resolved = (
+            configured if isinstance(configured, torch.dtype) else getattr(torch, str(configured).split(".")[-1], None)
         )
         if resolved not in SUPPORTED_DTYPES:
             raise ValueError(f"Unsupported Spirit autocast dtype: {configured!r}")
@@ -134,9 +135,7 @@ class SpiritPipeline(nn.Module):
                 raise ValueError(f"robot_obs is missing {key}")
             image = self._as_tensor(robot_obs[key], key)
             if tuple(image.shape) != (1, *self.contract.camera_shape):
-                raise ValueError(
-                    f"image tensor shape {tuple(image.shape)} != {(1, *self.contract.camera_shape)}"
-                )
+                raise ValueError(f"image tensor shape {tuple(image.shape)} != {(1, *self.contract.camera_shape)}")
             if not bool(torch.isfinite(image).all()):
                 raise ValueError(f"{key} contains non-finite values")
             batch[key] = image
@@ -179,19 +178,13 @@ class SpiritPipeline(nn.Module):
             # DiffusionEngine submits an observation-free request during startup
             # warmup, mirroring the other action-policy pipelines.
             return DiffusionOutput(
-                output={
-                    "actions": np.zeros(
-                        (self.contract.action_horizon, self.contract.action_dim), dtype=np.float32
-                    )
-                }
+                output={"actions": np.zeros((self.contract.action_horizon, self.contract.action_dim), dtype=np.float32)}
             )
         if robot_obs is None:
             return DiffusionOutput(error="SpiritPipeline.forward requires sampling_params.extra_args['robot_obs'].")
         requested_steps = pipeline_helpers.resolve_num_inference_steps(req.sampling_params)
         if requested_steps is not None and requested_steps != self.contract.num_steps:
-            raise ValueError(
-                f"Spirit checkpoint uses {self.contract.num_steps} denoising steps, got {requested_steps}"
-            )
+            raise ValueError(f"Spirit checkpoint uses {self.contract.num_steps} denoising steps, got {requested_steps}")
         batch, noise = self._prepare_request(extra_args)
         # The Ascend diffusion worker keeps the process default dtype at the
         # deploy dtype. Explicit autocast controls matmul/linear inputs; keeping

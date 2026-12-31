@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+
 import json
 from types import SimpleNamespace
 
@@ -9,6 +12,8 @@ from vllm_omni.diffusion.models.spirit.config import CAMERA_KEYS, STATE_KEY, Spi
 from vllm_omni.diffusion.models.spirit.pipeline_spirit import SpiritPipeline
 from vllm_omni.diffusion.request import DUMMY_DIFFUSION_REQUEST_ID
 from vllm_omni.diffusion.utils.hf_utils import resolve_native_diffusion_model_class
+
+pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
 
 
 class _SpyPolicy:

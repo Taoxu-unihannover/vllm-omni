@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+
 # ==============================================================================
 # Attribution
 # ------------------------------------------------------------------------------
@@ -6,7 +9,6 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Dict, Tuple
 
 import numpy as np
 import torch
@@ -35,10 +37,10 @@ class PolicyFeature:
 
 
 def create_stats_buffers(
-    features: Dict[str, PolicyFeature],
-    norm_map: Dict[str, NormalizationMode],
-    stats: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
-) -> Dict[str, Dict[str, nn.ParameterDict]]:
+    features: dict[str, PolicyFeature],
+    norm_map: dict[str, NormalizationMode],
+    stats: dict[str, dict[str, torch.Tensor]] | None = None,
+) -> dict[str, dict[str, nn.ParameterDict]]:
     stats_buffers = {}
     for key, ft in features.items():
         norm_mode = norm_map.get(ft.type, NormalizationMode.IDENTITY)
@@ -81,10 +83,10 @@ def no_stats_error_str(name: str) -> str:
 
 
 def build_norm_state(
-    features: Dict[str, PolicyFeature],
-    norm_map: Dict[str, NormalizationMode],
-    stats: Optional[Dict[str, dict[str, torch.Tensor]]] = None,
-) -> Tuple[Dict[FeatureType, NormalizationMode], Dict[str, nn.ParameterDict]]:
+    features: dict[str, PolicyFeature],
+    norm_map: dict[str, NormalizationMode],
+    stats: dict[str, dict[str, torch.Tensor]] | None = None,
+) -> tuple[dict[FeatureType, NormalizationMode], dict[str, nn.ParameterDict]]:
     norm_mode_map: dict[FeatureType, NormalizationMode] = {}
     for k, v in (norm_map or {}).items():
         ft = k if isinstance(k, FeatureType) else FeatureType(k)
@@ -167,14 +169,8 @@ def compute_norm_stats(
             "action_min": torch.from_numpy(np.percentile(action_values, 1, axis=0).astype(np.float32)),
             "action_max": torch.from_numpy(np.percentile(action_values, 99, axis=0).astype(np.float32)),
         }
-        print(
-            f"State percentile range [p1, p99]: "
-            f"[{stats['state_min'].min():.4f}, {stats['state_max'].max():.4f}]"
-        )
-        print(
-            f"Action percentile range [p1, p99]: "
-            f"[{stats['action_min'].min():.4f}, {stats['action_max'].max():.4f}]"
-        )
+        print(f"State percentile range [p1, p99]: [{stats['state_min'].min():.4f}, {stats['state_max'].max():.4f}]")
+        print(f"Action percentile range [p1, p99]: [{stats['action_min'].min():.4f}, {stats['action_max'].max():.4f}]")
     if is_dist:
         object_list = [stats]
         dist.broadcast_object_list(

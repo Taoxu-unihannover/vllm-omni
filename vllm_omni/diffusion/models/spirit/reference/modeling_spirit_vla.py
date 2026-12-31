@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+
 # ==============================================================================
 # Attribution
 # ------------------------------------------------------------------------------
@@ -14,7 +17,7 @@ See the `LICENSE` for details.
 import json
 import os
 from dataclasses import dataclass, field, fields
-from typing import Any, Optional, Dict
+from typing import Any
 
 import numpy as np
 import torch
@@ -32,21 +35,21 @@ from transformers import (
     PretrainedConfig,
 )
 
+from .qwen3_vl_numeric_compat import restore_qwen3_vl_reference_numeric_order
 from .utils import (
     FeatureType,
     NormalizationMode,
     PolicyFeature,
     build_norm_state,
     get_rope_index_3,
+    get_user_prompt,
+    no_stats_error_str,
     pad_and_cat,
     pad_vector,
     preprocess_qwen_visual,
     sample_noise,
     sample_time,
-    no_stats_error_str,
-    get_user_prompt,
 )
-from .qwen3_vl_numeric_compat import restore_qwen3_vl_reference_numeric_order
 
 try:
     # transformers >= 4.57.0
@@ -72,9 +75,9 @@ ACTION = "action"
 class Normalize(nn.Module):
     def __init__(
         self,
-        features: Dict[str, PolicyFeature],
-        norm_map: Dict[str, NormalizationMode],
-        stats: Optional[Dict[str, dict[str, torch.Tensor]]] = None,
+        features: dict[str, PolicyFeature],
+        norm_map: dict[str, NormalizationMode],
+        stats: dict[str, dict[str, torch.Tensor]] | None = None,
     ):
         super().__init__()
         self.features = features
@@ -106,9 +109,9 @@ class Normalize(nn.Module):
 class Unnormalize(nn.Module):
     def __init__(
         self,
-        features: Dict[str, PolicyFeature],
-        norm_map: Dict[str, NormalizationMode],
-        stats: Optional[dict[str, dict[str, torch.Tensor]]] = None,
+        features: dict[str, PolicyFeature],
+        norm_map: dict[str, NormalizationMode],
+        stats: dict[str, dict[str, torch.Tensor]] | None = None,
     ):
         super().__init__()
         self.features = features
@@ -150,7 +153,7 @@ class SpiritVLAConfig:
     dit_num_heads: int = 8
     dit_num_layers: int = 18
     dit_interleave_self_attention: bool = False
-    dit_cross_attention_dim: Optional[int] = None
+    dit_cross_attention_dim: int | None = None
     num_noise_per_sample: int = 1
     normalization_mapping: dict[str, NormalizationMode] = field(
         default_factory=lambda: {
@@ -233,9 +236,9 @@ class BaseDiTConfig(PretrainedConfig):
         norm_eps: float = 1e-5,
         max_num_positional_embeddings: int = 512,
         compute_dtype=torch.float32,
-        positional_embeddings: str  = "sinusoidal",
+        positional_embeddings: str = "sinusoidal",
         interleave_self_attention=False,
-        cross_attention_dim: Optional[int] = None,
+        cross_attention_dim: int | None = None,
         dropout: float = 0.0,
         **kwargs,
     ):
@@ -292,7 +295,7 @@ class AdaLayerNorm(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        temb: Optional[torch.Tensor] = None,
+        temb: torch.Tensor | None = None,
     ) -> torch.Tensor:
         temb = self.linear(self.silu(temb))
         scale, shift = temb.chunk(2, dim=1)
@@ -307,16 +310,16 @@ class BasicTransformerBlock(nn.Module):
         num_attention_heads: int,
         attention_head_dim: int,
         dropout=0.0,
-        cross_attention_dim: Optional[int] = None,
+        cross_attention_dim: int | None = None,
         activation_fn: str = "geglu",
         attention_bias: bool = False,
         upcast_attention: bool = False,
         norm_elementwise_affine: bool = True,
         norm_type: str = "layer_norm",
         norm_eps: float = 1e-5,
-        positional_embeddings: Optional[str] =  None,
-        num_positional_embeddings:Optional[int] = None,
-        ff_inner_dim: Optional[int] = None,
+        positional_embeddings: str | None = None,
+        num_positional_embeddings: int | None = None,
+        ff_inner_dim: int | None = None,
         ff_bias: bool = True,
         attention_out_bias: bool = True,
     ):
@@ -334,7 +337,7 @@ class BasicTransformerBlock(nn.Module):
         self.norm_type = norm_type
         if positional_embeddings and (num_positional_embeddings is None):
             raise ValueError(
-                "If `positional_embedding` type is defined, `num_positition_embeddings` must also be defined."
+                "If `positional_embedding` type is defined, `num_position_embeddings` must also be defined."
             )
         if positional_embeddings == "sinusoidal":
             self.pos_embed = SinusoidalPositionalEmbedding(dim, max_seq_length=num_positional_embeddings)
@@ -368,10 +371,10 @@ class BasicTransformerBlock(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        attention_mask: Optional[torch.Tensor] = None,
-        encoder_hidden_states: Optional[torch.Tensor] = None,
-        encoder_attention_mask: Optional[torch.Tensor] = None,
-        temb: Optional[torch.LongTensor] = None,
+        attention_mask: torch.Tensor | None = None,
+        encoder_hidden_states: torch.Tensor | None = None,
+        encoder_attention_mask: torch.Tensor | None = None,
+        temb: torch.LongTensor | None = None,
     ) -> torch.Tensor:
         if self.norm_type == "ada_norm":
             norm_hidden_states = self.norm1(hidden_states, temb)
@@ -414,7 +417,7 @@ class BaseDiT(ModelMixin, ConfigMixin):
         compute_dtype=torch.float32,
         positional_embeddings: str = "sinusoidal",
         interleave_self_attention=False,
-        cross_attention_dim: Optional[int] = None,
+        cross_attention_dim: int | None = None,
         dropout: float = 0.0,
     ):
         super().__init__()
@@ -450,8 +453,8 @@ class BaseDiT(ModelMixin, ConfigMixin):
         self,
         hidden_states: torch.Tensor,
         encoder_hidden_states: torch.Tensor,
-        timestep: Optional[torch.LongTensor] = None,
-        encoder_attention_mask: Optional[torch.Tensor] = None,
+        timestep: torch.LongTensor | None = None,
+        encoder_attention_mask: torch.Tensor | None = None,
         return_all_hidden_states: bool = False,
     ):
         temb = self.timestep_encoder(timestep)
@@ -582,10 +585,13 @@ class SpiritVLAPolicy(nn.Module):
 
         pixel_values = torch.cat(pixel_values_list, dim=0).to(device).contiguous()
         image_grid_thw = torch.cat(image_grid_thw_list, dim=0).to(device).contiguous()
-        input_ids = torch.nn.utils.rnn.pad_sequence(
-            input_ids_list, batch_first=True,
-            padding_value=self.language_tokenizer.pad_token_id
-        ).to(device).contiguous()
+        input_ids = (
+            torch.nn.utils.rnn.pad_sequence(
+                input_ids_list, batch_first=True, padding_value=self.language_tokenizer.pad_token_id
+            )
+            .to(device)
+            .contiguous()
+        )
         model_max_length = self.language_tokenizer.model_max_length
         input_ids = input_ids[:, :model_max_length]
         position_ids = pad_and_cat(position_ids_list)[:, :, :model_max_length].to(device).contiguous()
@@ -769,9 +775,7 @@ class SpiritVLAPolicy(nn.Module):
     def prepare_actions(self, batch):
         actions = batch[ACTION]
         actions = pad_vector(actions, self.config.max_action_dim)
-        action_mask = pad_vector(
-            batch["action_mask"].float(), self.config.max_action_dim
-        ).bool()
+        action_mask = pad_vector(batch["action_mask"].float(), self.config.max_action_dim).bool()
         return actions, action_mask
 
     # ----------------------------- Training -----------------------------
@@ -821,7 +825,7 @@ class SpiritVLAPolicy(nn.Module):
             encoder_hidden_states=vlm_last_embed,
             timestep=t,
         )
-        v_t = v_t[:, -self.config.n_action_steps:, :]
+        v_t = v_t[:, -self.config.n_action_steps :, :]
         v_t = v_t.to(dtype=torch.float32)
         v_t = self.action_out_proj(v_t)
         u_t = noise - actions
@@ -844,8 +848,8 @@ class SpiritVLAPolicy(nn.Module):
     # ----------------------------- Inference -----------------------------
     def select_action(
         self,
-        batch: Dict[str, torch.Tensor],
-        noise: Optional[torch.Tensor] = None,
+        batch: dict[str, torch.Tensor],
+        noise: torch.Tensor | None = None,
     ) -> torch.Tensor:
         self.eval()
         batch = self.normalize_inputs(batch)
@@ -872,11 +876,11 @@ class SpiritVLAPolicy(nn.Module):
         ckpt_path: str,
         strict: bool = True,
         train: bool = False,
-        backbone_path: Optional[str] = None,
+        backbone_path: str | None = None,
     ):
         config_path = os.path.join(ckpt_path, "config.json")
         if os.path.exists(config_path):
-            with open(config_path, "r") as f:
+            with open(config_path) as f:
                 cfg_dict = json.load(f)
         else:
             raise FileNotFoundError(f"No config.json found in {ckpt_path}")
@@ -897,16 +901,19 @@ class SpiritVLAPolicy(nn.Module):
 
         # Select the attention backend before constructing the model.
         if train:
+            uses_flash_attention = "flash_attention" in config.attention_implementation
             if npu_available:
                 if config.attention_implementation == "eager":
                     print("NPU detected, enabling flash_attention_2")
                     config.attention_implementation = "flash_attention_2"
-            elif config.attention_implementation == "eager" or "flash_attention" in config.attention_implementation:
+            elif config.attention_implementation == "eager" or uses_flash_attention:
                 try:
-                    from flash_attn import flash_attn_func
+                    from flash_attn import flash_attn_func  # noqa: F401
                 except ImportError as error:
-                    if "flash_attention" in config.attention_implementation:
-                        raise RuntimeError("FlashAttention is unavailable; check attention_implementation in config.json") from error
+                    if uses_flash_attention:
+                        raise RuntimeError(
+                            "FlashAttention is unavailable; check attention_implementation in config.json"
+                        ) from error
                 else:
                     if config.attention_implementation == "eager":
                         config.attention_implementation = "flash_attention_2"

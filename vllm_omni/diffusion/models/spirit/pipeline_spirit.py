@@ -99,7 +99,10 @@ class SpiritPipeline(nn.Module):
             backbone_path=str(self.backbone_dir),
         )
         self.contract.validate_policy_config(policy.config)
-        return policy.to(self._device).eval()
+        # Diffusion model loading runs under a default dtype taken from the
+        # deploy config. Some submodules allocate during construction and would
+        # otherwise become bf16 before the fp32 checkpoint is loaded.
+        return policy.float().to(self._device).eval()
 
     def load_weights(self, weights=()):
         """The policy loader restores the complete safetensors checkpoint itself."""

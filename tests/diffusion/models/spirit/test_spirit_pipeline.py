@@ -125,3 +125,41 @@ def test_resolves_native_spirit_checkpoint(tmp_path):
     }
     (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
     assert resolve_native_diffusion_model_class(str(tmp_path)) == "SpiritPipeline"
+
+
+def test_initialize_model_restores_float32_after_loader_dtype(monkeypatch):
+    from vllm_omni.diffusion.models.spirit import pipeline_spirit
+
+    class _Policy(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.ones(1))
+            self.config = SimpleNamespace(
+                action_horizon=60,
+                n_action_steps=60,
+                action_dim=14,
+                max_action_dim=32,
+                max_state_dim=32,
+                num_steps=10,
+                action_feature=SimpleNamespace(shape=(14,)),
+            )
+
+    monkeypatch.setattr(
+        pipeline_spirit.SpiritVLAPolicy,
+        "from_pretrained",
+        classmethod(lambda cls, *args, **kwargs: _Policy()),
+    )
+    pipeline = object.__new__(SpiritPipeline)
+    torch.nn.Module.__init__(pipeline)
+    pipeline.model_dir = "unused"
+    pipeline.backbone_dir = "unused"
+    pipeline._device = torch.device("cpu")
+    pipeline.contract = SpiritInferenceContract()
+
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        policy = pipeline._initialize_model()
+    finally:
+        torch.set_default_dtype(previous)
+    assert policy.weight.dtype == torch.float32

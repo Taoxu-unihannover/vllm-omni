@@ -232,3 +232,50 @@ def test_from_pretrained_converts_before_loading_weights(monkeypatch, tmp_path):
         rtol=0,
         atol=0,
     )
+
+
+@pytest.mark.parametrize("as_tensor", [False, True])
+def test_uint8_camera_preserves_pixel_values(as_tensor):
+    pipeline = _pipeline()
+    obs = _observation()
+    image = np.zeros_like(obs[CAMERA_KEYS[0]], dtype=np.uint8)
+    image[0, 0, 0, :256] = np.arange(256, dtype=np.uint8)
+    obs[CAMERA_KEYS[0]] = torch.from_numpy(image) if as_tensor else image
+    pipeline.forward(_request({"robot_obs": obs}))
+    pixels = pipeline.model.calls[0][0][CAMERA_KEYS[0]]
+    assert pixels.dtype == torch.float32
+    np.testing.assert_array_equal((pixels.numpy() * 255).astype(np.uint8), image)
+
+
+@pytest.mark.parametrize("value", [-0.01, 1.01, float("nan"), float("inf")])
+def test_invalid_float_camera_rejected_before_inference(value):
+    pipeline = _pipeline()
+    obs = _observation()
+    obs[CAMERA_KEYS[1]][0, 0, 0, 0] = value
+    with pytest.raises(ValueError, match="finite RGB"):
+        pipeline.forward(_request({"robot_obs": obs}))
+    assert not pipeline.model.calls
+
+
+def test_tokenizer_disallows_custom_code(monkeypatch, tmp_path):
+    from vllm_omni.diffusion.models.spirit.reference import modeling_spirit_vla as spirit
+
+    def check_trust(path, *, trust_remote_code, **kwargs):
+        assert trust_remote_code is False
+        raise ValueError("custom tokenizer refused")
+
+    monkeypatch.setattr(spirit.AutoTokenizer, "from_pretrained", check_trust)
+    with pytest.raises(ValueError, match="custom tokenizer refused"):
+        spirit.SpiritVLAPolicy(spirit.SpiritVLAConfig(backbone=str(tmp_path)))
+
+
+@pytest.mark.parametrize("model_type", ["other", "spirit_vla"])
+def test_non_spirit_checkpoint_falls_through(tmp_path, monkeypatch, model_type):
+    from vllm_omni.diffusion.models.video_depth_anything import checkpoints
+
+    config = {"type": model_type, "input_features": {"observation.state": {}}}
+    if model_type == "other":
+        config["output_features"] = {"action": {}}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(checkpoints, "resolve_checkpoint", lambda path: path)
+    assert resolve_native_diffusion_model_class(str(tmp_path)) == "VideoDepthAnythingPipeline"

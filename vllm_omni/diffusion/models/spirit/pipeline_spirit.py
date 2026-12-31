@@ -29,7 +29,8 @@ class SpiritPipeline(nn.Module):
     """Load one local Spirit checkpoint and return a raw float32 action chunk.
 
     ``extra_args['robot_obs']`` carries the three named camera tensors, state,
-    task and robot type. An optional ``extra_args['noise']`` fixes the initial
+    task and robot type. RGB images use floats in [0, 1] or uint8 in [0, 255].
+    An optional ``extra_args['noise']`` fixes the initial
     noise and has shape (1, 60, 32). The returned action array has shape
     (60, 14) and remains unnormalized, matching ``SpiritVLAPolicy.select_action``.
     """
@@ -100,9 +101,6 @@ class SpiritPipeline(nn.Module):
             backbone_path=str(self.backbone_dir),
         )
         self.contract.validate_policy_config(policy.config)
-        # Diffusion model loading runs under a default dtype taken from the
-        # deploy config. Some submodules allocate during construction and would
-        # otherwise become bf16 before the fp32 checkpoint is loaded.
         return policy.float().to(self._device).eval()
 
     def load_weights(self, weights=()):
@@ -133,11 +131,24 @@ class SpiritPipeline(nn.Module):
         for key in CAMERA_KEYS:
             if key not in robot_obs:
                 raise ValueError(f"robot_obs is missing {key}")
-            image = self._as_tensor(robot_obs[key], key)
+            pixels = robot_obs[key]
+            if isinstance(pixels, np.ndarray):
+                is_byte = pixels.dtype == np.uint8
+                is_float = np.issubdtype(pixels.dtype, np.floating)
+            elif isinstance(pixels, torch.Tensor):
+                is_byte = pixels.dtype == torch.uint8
+                is_float = pixels.is_floating_point()
+            else:
+                raise TypeError(f"{key} must be an array or tensor")
+            if not (is_byte or is_float):
+                raise TypeError(f"{key} must contain uint8 or floating-point pixels")
+            image = self._as_tensor(pixels, key)
             if tuple(image.shape) != (1, *self.contract.camera_shape):
                 raise ValueError(f"image tensor shape {tuple(image.shape)} != {(1, *self.contract.camera_shape)}")
-            if not bool(torch.isfinite(image).all()):
-                raise ValueError(f"{key} contains non-finite values")
+            if is_byte:
+                image = image / 255.0
+            elif not bool(((image >= 0) & (image <= 1)).all()):
+                raise ValueError(f"{key} must contain finite RGB values in [0, 1]")
             batch[key] = image
         if STATE_KEY not in robot_obs:
             raise ValueError(f"robot_obs is missing {STATE_KEY}")
@@ -175,8 +186,6 @@ class SpiritPipeline(nn.Module):
         extra_args = getattr(req.sampling_params, "extra_args", None) or {}
         robot_obs = extra_args.get("robot_obs")
         if robot_obs is None and getattr(req, "request_id", None) == DUMMY_DIFFUSION_REQUEST_ID:
-            # DiffusionEngine submits an observation-free request during startup
-            # warmup, mirroring the other action-policy pipelines.
             return DiffusionOutput(
                 output={"actions": np.zeros((self.contract.action_horizon, self.contract.action_dim), dtype=np.float32)}
             )
@@ -186,10 +195,6 @@ class SpiritPipeline(nn.Module):
         if requested_steps is not None and requested_steps != self.contract.num_steps:
             raise ValueError(f"Spirit checkpoint uses {self.contract.num_steps} denoising steps, got {requested_steps}")
         batch, noise = self._prepare_request(extra_args)
-        # The Ascend diffusion worker keeps the process default dtype at the
-        # deploy dtype. Explicit autocast controls matmul/linear inputs; keeping
-        # the unrelated process default at float32 matches the standalone
-        # pipeline and avoids rounding transient tensors before autocast.
         previous_dtype = torch.get_default_dtype()
         torch.set_default_dtype(torch.float32)
         try:

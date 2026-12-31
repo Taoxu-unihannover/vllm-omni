@@ -52,7 +52,6 @@ from .utils import (
 )
 
 try:
-    # transformers >= 4.57.0
     from transformers import Qwen3VLForConditionalGeneration
 except ImportError as e:
     raise ImportError(
@@ -60,16 +59,9 @@ except ImportError as e:
         "Please upgrade transformers to >=4.57.0."
     ) from e
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Public constants (batch keys)
-# ----------------------------------------------------------------------------------------------------------------------
 
 OBS_ROBOT = "observation.state"
 ACTION = "action"
-
-# ----------------------------------------------------------------------------------------------------------------------
-# Normalization (buffered stats + (un)normalize modules)
-# ----------------------------------------------------------------------------------------------------------------------
 
 
 class Normalize(nn.Module):
@@ -140,11 +132,6 @@ class Unnormalize(nn.Module):
         return batch
 
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Configuration
-# ----------------------------------------------------------------------------------------------------------------------
-
-
 @dataclass
 class SpiritVLAConfig:
     backbone: str = "Qwen/Qwen3-VL-4B-Instruct"
@@ -212,11 +199,6 @@ class SpiritVLAConfig:
             self.input_features.setdefault(k, v)
         if not self.output_features:
             self.output_features = {"action": PolicyFeature(type=FeatureType.ACTION, shape=(self.max_action_dim,))}
-
-
-# ----------------------------------------------------------------------------------------------------------------------
-# Diffusion Transformer (DiT)
-# ----------------------------------------------------------------------------------------------------------------------
 
 
 class BaseDiTConfig(PretrainedConfig):
@@ -515,28 +497,16 @@ class SpiritVLAPolicy(nn.Module):
         self.language_tokenizer = AutoTokenizer.from_pretrained(
             self.config.backbone,
             add_eos_token=False,
-            trust_remote_code=True,
+            trust_remote_code=False,
             use_fast=False,
         )
-        # Backbone + DiT head (flattened; state_dict prefix: model.*)
-        # If backbone is a local dir (offline edge box), build the backbone
-        # structurally from its config: real weights are restored afterwards
-        # from the Spirit checkpoint via load_state_dict, so no HF weight
-        # download is needed.
         if os.path.isdir(config.backbone):
             from transformers import Qwen3VLConfig
 
             qwen_config = Qwen3VLConfig.from_pretrained(
                 config.backbone, attn_implementation=config.attention_implementation
             )
-            # The upstream config.json carries torch_dtype=bfloat16; without this
-            # override the backbone is constructed in bf16 and the fp32 checkpoint
-            # weights get silently rounded on load_state_dict. Force fp32.
             qwen_config.torch_dtype = torch.float32
-            # The pinned Spirit upstream reads hidden_states[-1] from an older
-            # transformers, where it is the last decoder layer output before the
-            # final RMSNorm. Transformers 5 otherwise replaces that entry with
-            # the normalized last_hidden_state, changing the DiT conditioning.
             if hasattr(qwen_config, "text_config"):
                 qwen_config.text_config.tie_last_hidden_states = False
             self.qwen = Qwen3VLForConditionalGeneration(qwen_config).float()
@@ -573,12 +543,8 @@ class SpiritVLAPolicy(nn.Module):
         self.num_noise_per_sample = self.config.num_noise_per_sample
         self.vlm_hidden_size = vlm_hidden_size
         self.dit_hidden_size = config.dit_hidden_size
-        # transformers 5 wraps the backbone under ``qwen.model`` while earlier
-        # releases exposed ``qwen.language_model`` directly. Resolve through
-        # the stable public embedding accessor for both layouts.
         self.config.proj_width = self.qwen.get_input_embeddings().embedding_dim
 
-    # ----------------------------- Backbone helpers -----------------------------
     def _encode_vision(self, batch: dict) -> torch.Tensor:
         device = batch[OBS_ROBOT].device
         pixel_values_list, image_grid_thw_list, input_ids_list, position_ids_list = self.preprocess_rb_batch(batch)
@@ -611,7 +577,6 @@ class SpiritVLAPolicy(nn.Module):
         vlm_last_embed = torch.cat(vlm_outputs.hidden_states[-num_vlm_last_embd:], dim=1)
         return vlm_last_embed
 
-    # ----------------------------- Flow matching core -----------------------------
     def _embed_suffix(self, state, noisy_actions, mask_state=True):
         """Embed state and noisy actions. mask_state=False for training, True for inference."""
         embs = []
@@ -671,8 +636,6 @@ class SpiritVLAPolicy(nn.Module):
         vlm_last_embed = self.proj_vlm_output(vlm_last_embed)
         dt = -1.0 / self.config.num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
-        # Do not alias the caller's noise tensor: the Euler update below is
-        # in-place (x_t += dt * v_t) and would otherwise silently overwrite it.
         x_t = noise.clone()
         time = torch.tensor(1.0, dtype=torch.float32, device=device)
         while time >= -dt / 2:
@@ -687,7 +650,6 @@ class SpiritVLAPolicy(nn.Module):
             time += dt
         return x_t
 
-    # ----------------------------- Data preparation helpers -----------------------------
     def preprocess_rb_batch(self, batch):
         image_keys = [
             "observation.images.cam_high",
@@ -729,8 +691,6 @@ class SpiritVLAPolicy(nn.Module):
             sample_grid_thws = []
             for img_batch in all_images:
                 img_torch = img_batch[i]
-                # bf16/float16 输入需先转 float32：numpy 不支持 bf16（NPU bf16 训练下
-                # FSDP 会把 forward 输入统一 cast 到 param_dtype）。
                 img_np = (img_torch.float().permute(1, 2, 0).cpu().numpy() * 255).astype(np.uint8)
                 img_pil = Image.fromarray(img_np)
                 processed_result = self.image_processor.preprocess(img_pil, return_tensors="pt")
@@ -778,7 +738,6 @@ class SpiritVLAPolicy(nn.Module):
         action_mask = pad_vector(batch["action_mask"].float(), self.config.max_action_dim).bool()
         return actions, action_mask
 
-    # ----------------------------- Training -----------------------------
     def forward(self, batch: dict) -> tuple[torch.Tensor, dict]:
         return self.compute_loss(batch)
 
@@ -845,7 +804,6 @@ class SpiritVLAPolicy(nn.Module):
         }
         return loss, log_dict
 
-    # ----------------------------- Inference -----------------------------
     def select_action(
         self,
         batch: dict[str, torch.Tensor],
@@ -867,9 +825,6 @@ class SpiritVLAPolicy(nn.Module):
         actions = self.unnormalize_outputs({"action": actions})["action"]
         return actions
 
-    # ------------------------------------------------------------------------------------------------------------------
-    # Checkpoint loading
-    # ------------------------------------------------------------------------------------------------------------------
     @classmethod
     def from_pretrained(
         cls,
@@ -891,15 +846,12 @@ class SpiritVLAPolicy(nn.Module):
 
         filtered_cfg = _filter(SpiritVLAConfig, cfg_dict)
         config = SpiritVLAConfig(**filtered_cfg)
-        # Offline / NPU: config.json nests an absolute or HF-hub backbone path; allow
-        # overriding it with a local directory (transfer_to_npu cannot reach this string).
         if backbone_path is not None:
             config.backbone = backbone_path
 
         npu = getattr(torch, "npu", None)
         npu_available = npu is not None and npu.is_available()
 
-        # Select the attention backend before constructing the model.
         if train:
             uses_flash_attention = "flash_attention" in config.attention_implementation
             if npu_available:
@@ -918,10 +870,6 @@ class SpiritVLAPolicy(nn.Module):
                     if config.attention_implementation == "eager":
                         config.attention_implementation = "flash_attention_2"
 
-        # Construct under an explicit fp32 default dtype. Some buffers (for
-        # example rotary inv_freq) are initialized by module constructors and
-        # are absent from the checkpoint. Under the diffusion worker's bf16
-        # default dtype they would be rounded before .float() could run.
         previous_dtype = torch.get_default_dtype()
         torch.set_default_dtype(torch.float32)
         try:
@@ -932,7 +880,6 @@ class SpiritVLAPolicy(nn.Module):
         weight_path = os.path.join(ckpt_path, "model.safetensors")
         if not os.path.exists(weight_path):
             raise FileNotFoundError(f"model.safetensors not found in {ckpt_path}")
-        # If user requests CUDA and it's available, load weights directly on GPU to avoid an extra copy.
         load_device = "cpu"
         if not train and isinstance(config.device, str):
             device_type, separator, device_index = config.device.partition(":")

@@ -911,10 +911,17 @@ class SpiritVLAPolicy(nn.Module):
                     if config.attention_implementation == "eager":
                         config.attention_implementation = "flash_attention_2"
 
-        # Load the fp32 safetensors into fp32 parameters even when the caller
-        # has a bf16 default dtype (for example the diffusion worker loader).
-        # Converting after load_state_dict cannot undo the rounded weights.
-        model = cls(config).float()
+        # Construct under an explicit fp32 default dtype. Some buffers (for
+        # example rotary inv_freq) are initialized by module constructors and
+        # are absent from the checkpoint. Under the diffusion worker's bf16
+        # default dtype they would be rounded before .float() could run.
+        previous_dtype = torch.get_default_dtype()
+        torch.set_default_dtype(torch.float32)
+        try:
+            model = cls(config)
+        finally:
+            torch.set_default_dtype(previous_dtype)
+        model = model.float()
         weight_path = os.path.join(ckpt_path, "model.safetensors")
         if not os.path.exists(weight_path):
             raise FileNotFoundError(f"model.safetensors not found in {ckpt_path}")

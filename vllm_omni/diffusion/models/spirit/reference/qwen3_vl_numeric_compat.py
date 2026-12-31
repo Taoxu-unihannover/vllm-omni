@@ -142,6 +142,28 @@ def _legacy_text_rotary_forward(module, x, position_ids):
     return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
 
+def _restore_rope_inv_freq(module):
+    """Recompute non-persistent rotary frequencies on CPU in float32.
+
+    The diffusion worker can construct the Qwen backbone while NPU is the
+    default device. Its ``theta ** tensor`` reduction differs by about one
+    float32 ULP from the CPU reference used by the published checkpoint. The
+    frequencies are not stored in safetensors, so recompute and copy them back
+    instead of inheriting the device where the module happened to be built.
+    """
+    compute_name = {
+        "default": "compute_default_rope_parameters",
+        "axial": "compute_axial_rope_parameters",
+    }.get(getattr(module, "rope_type", None))
+    if compute_name is None or not hasattr(module, "inv_freq") or not hasattr(module, "config"):
+        return
+    with torch.device("cpu"), torch.no_grad():
+        inv_freq, attention_scaling = getattr(module, compute_name)(module.config)
+    module.inv_freq.copy_(inv_freq.to(device=module.inv_freq.device, dtype=module.inv_freq.dtype))
+    module.original_inv_freq.copy_(module.inv_freq)
+    module.attention_scaling = attention_scaling
+
+
 def restore_qwen3_vl_reference_numeric_order(qwen):
     """Restore the Qwen3-VL arithmetic used by the pinned Spirit reference.
 
@@ -153,5 +175,9 @@ def restore_qwen3_vl_reference_numeric_order(qwen):
     """
     vision = qwen.model.visual
     text_rotary = qwen.model.language_model.rotary_emb
+    vision_rotary = getattr(vision, "rotary_pos_emb", None)
+    if vision_rotary is not None:
+        _restore_rope_inv_freq(vision_rotary)
+    _restore_rope_inv_freq(text_rotary)
     vision.forward = MethodType(_legacy_vision_forward, vision)
     text_rotary.forward = MethodType(_legacy_text_rotary_forward, text_rotary)

@@ -117,6 +117,27 @@ def test_sequential_requests_preserve_sample_identity():
     np.testing.assert_array_equal(first_output.output["actions"], repeated_output.output["actions"])
 
 
+def test_forward_uses_float32_default_dtype_under_worker_default(monkeypatch):
+    pipeline = _pipeline(torch.bfloat16)
+    pipeline.model.default_dtypes = []
+    original_select_action = pipeline.model.select_action
+
+    def record_select_action(batch, *, noise):
+        pipeline.model.default_dtypes.append(torch.get_default_dtype())
+        return original_select_action(batch, noise=noise)
+
+    monkeypatch.setattr(pipeline.model, "select_action", record_select_action)
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        pipeline.forward(_request({"robot_obs": _observation()}))
+        assert torch.get_default_dtype() == torch.bfloat16
+    finally:
+        torch.set_default_dtype(previous)
+
+    assert pipeline.model.default_dtypes == [torch.float32]
+
+
 def test_resolves_native_spirit_checkpoint(tmp_path):
     config = {
         "type": "spirit_vla",
@@ -172,7 +193,9 @@ def test_from_pretrained_converts_before_loading_weights(monkeypatch, tmp_path):
         def __init__(self, config):
             torch.nn.Module.__init__(self)
             self.config = config
+            self.construction_default_dtype = torch.get_default_dtype()
             self.weight = torch.nn.Parameter(torch.ones(1))
+            self.register_buffer("generated_buffer", torch.empty(1).fill_(1.0 / 3.0), persistent=False)
             self.loaded_dtype = None
 
         def load_state_dict(self, state_dict, strict):
@@ -190,9 +213,17 @@ def test_from_pretrained_converts_before_loading_weights(monkeypatch, tmp_path):
     torch.set_default_dtype(torch.bfloat16)
     try:
         policy = _Policy.from_pretrained(str(tmp_path))
+        assert torch.get_default_dtype() == torch.bfloat16
     finally:
         torch.set_default_dtype(previous)
 
     assert policy.loaded_dtype == torch.float32
     assert policy.weight.dtype == torch.float32
     assert policy.weight.item() == 3.0
+    assert policy.construction_default_dtype == torch.float32
+    torch.testing.assert_close(
+        policy.generated_buffer,
+        torch.tensor([1.0 / 3.0], dtype=torch.float32),
+        rtol=0,
+        atol=0,
+    )

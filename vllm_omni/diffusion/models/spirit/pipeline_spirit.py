@@ -193,11 +193,20 @@ class SpiritPipeline(nn.Module):
                 f"Spirit checkpoint uses {self.contract.num_steps} denoising steps, got {requested_steps}"
             )
         batch, noise = self._prepare_request(extra_args)
-        if self._torch_dtype == torch.bfloat16:
-            with torch.autocast(device_type=self._device.type, dtype=self._torch_dtype):
+        # The Ascend diffusion worker keeps the process default dtype at the
+        # deploy dtype. Explicit autocast controls matmul/linear inputs; keeping
+        # the unrelated process default at float32 matches the standalone
+        # pipeline and avoids rounding transient tensors before autocast.
+        previous_dtype = torch.get_default_dtype()
+        torch.set_default_dtype(torch.float32)
+        try:
+            if self._torch_dtype == torch.bfloat16:
+                with torch.autocast(device_type=self._device.type, dtype=self._torch_dtype):
+                    actions = self.model.select_action(batch, noise=noise)
+            else:
                 actions = self.model.select_action(batch, noise=noise)
-        else:
-            actions = self.model.select_action(batch, noise=noise)
+        finally:
+            torch.set_default_dtype(previous_dtype)
         if tuple(actions.shape) != (1, self.contract.action_horizon, self.contract.action_dim):
             raise RuntimeError(f"Spirit policy returned unexpected action shape {tuple(actions.shape)}")
         if not bool(torch.isfinite(actions).all()):

@@ -4,10 +4,31 @@
 # Released by Spirit AI Team.
 # ==============================================================================
 
+from collections.abc import Mapping
+
 import torch
 from typing import Optional, Dict, Tuple
 
 SYSTEM_MESSAGE="You are a helpful assistant."
+
+
+def _chat_token_ids(tokenizer, conversation):
+    """Return one flat token-id list for old and current chat-template APIs."""
+    rendered = tokenizer.apply_chat_template(conversation)
+    if isinstance(rendered, Mapping):
+        if "input_ids" not in rendered:
+            raise TypeError("chat template returned a mapping without input_ids")
+        rendered = rendered["input_ids"]
+    if hasattr(rendered, "tolist"):
+        rendered = rendered.tolist()
+    if not isinstance(rendered, (list, tuple)):
+        raise TypeError(f"unsupported chat template result: {type(rendered).__name__}")
+    if rendered and isinstance(rendered[0], (list, tuple)):
+        if len(rendered) != 1:
+            raise ValueError(f"expected one chat sequence, got {len(rendered)}")
+        rendered = rendered[0]
+    return list(rendered)
+
 
 def get_user_prompt(image_placeholders, robot_type):
     return f"{image_placeholders}\nThe current robot type is {robot_type}. What is the current task?"
@@ -28,7 +49,7 @@ def preprocess_qwen_visual(
         except Exception:
             pass
         input_id = []
-        input_id += tokenizer.apply_chat_template([{"role": "system", "content": SYSTEM_MESSAGE}])
+        input_id += _chat_token_ids(tokenizer, [{"role": "system", "content": SYSTEM_MESSAGE}])
         for conv in source:
             try:
                 role = conv["role"]
@@ -54,7 +75,7 @@ def preprocess_qwen_visual(
                     new_parts.append(parts[-1])
                     content = "".join(new_parts)
             conv = [{"role": role, "content": content}]
-            encode_id = tokenizer.apply_chat_template(conv)
+            encode_id = _chat_token_ids(tokenizer, conv)
             input_id += encode_id
         input_ids.append(input_id)
     input_ids = torch.tensor(input_ids, dtype=torch.long)

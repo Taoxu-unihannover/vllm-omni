@@ -84,3 +84,19 @@ def test_rejects_missing_camera_before_policy_call():
 def test_rejects_nonfinite_policy_output():
     with pytest.raises(RuntimeError, match="non-finite actions"):
         _pipeline(nonfinite=True).forward(_request({"robot_obs": _observation()}))
+
+
+def test_sequential_requests_preserve_sample_identity():
+    pipeline = _pipeline()
+    first = _observation()
+    second = _observation()
+    first[STATE_KEY][0, 0] = 1.0
+    second[STATE_KEY][0, 0] = 2.0
+
+    first_output = pipeline.forward(_request({"robot_obs": first}))
+    pipeline.forward(_request({"robot_obs": second}))
+    repeated_output = pipeline.forward(_request({"robot_obs": first}))
+
+    recorded_states = [float(call[0][STATE_KEY][0, 0]) for call in pipeline.model.calls]
+    assert recorded_states == [1.0, 2.0, 1.0]
+    np.testing.assert_array_equal(first_output.output["actions"], repeated_output.output["actions"])

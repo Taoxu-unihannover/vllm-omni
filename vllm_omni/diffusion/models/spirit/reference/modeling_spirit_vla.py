@@ -529,6 +529,12 @@ class SpiritVLAPolicy(nn.Module):
             # override the backbone is constructed in bf16 and the fp32 checkpoint
             # weights get silently rounded on load_state_dict. Force fp32.
             qwen_config.torch_dtype = torch.float32
+            # The pinned Spirit upstream reads hidden_states[-1] from an older
+            # transformers, where it is the last decoder layer output before the
+            # final RMSNorm. Transformers 5 otherwise replaces that entry with
+            # the normalized last_hidden_state, changing the DiT conditioning.
+            if hasattr(qwen_config, "text_config"):
+                qwen_config.text_config.tie_last_hidden_states = False
             self.qwen = Qwen3VLForConditionalGeneration(qwen_config).float()
         else:
             self.qwen = Qwen3VLForConditionalGeneration.from_pretrained(

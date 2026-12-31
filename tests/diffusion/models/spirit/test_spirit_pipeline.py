@@ -7,6 +7,7 @@ import torch
 
 from vllm_omni.diffusion.models.spirit.config import CAMERA_KEYS, STATE_KEY, SpiritInferenceContract
 from vllm_omni.diffusion.models.spirit.pipeline_spirit import SpiritPipeline
+from vllm_omni.diffusion.request import DUMMY_DIFFUSION_REQUEST_ID
 from vllm_omni.diffusion.utils.hf_utils import resolve_native_diffusion_model_class
 
 
@@ -34,8 +35,11 @@ def _pipeline(dtype=torch.float32, *, nonfinite=False):
     return pipeline
 
 
-def _request(extra_args, *, steps=10):
-    return SimpleNamespace(sampling_params=SimpleNamespace(num_inference_steps=steps, extra_args=extra_args))
+def _request(extra_args, *, steps=10, request_id=None):
+    return SimpleNamespace(
+        sampling_params=SimpleNamespace(num_inference_steps=steps, extra_args=extra_args),
+        request_id=request_id,
+    )
 
 
 def _observation():
@@ -68,6 +72,15 @@ def test_missing_observation_returns_error_without_calling_policy():
     pipeline = _pipeline()
     output = pipeline.forward(_request({}))
     assert "robot_obs" in output.error
+    assert pipeline.model.calls == []
+
+
+def test_engine_dummy_warmup_returns_zeros_without_calling_policy():
+    pipeline = _pipeline()
+    output = pipeline.forward(_request({}, steps=2, request_id=DUMMY_DIFFUSION_REQUEST_ID))
+    assert output.error is None
+    assert output.output["actions"].shape == (60, 14)
+    np.testing.assert_array_equal(output.output["actions"], 0)
     assert pipeline.model.calls == []
 
 

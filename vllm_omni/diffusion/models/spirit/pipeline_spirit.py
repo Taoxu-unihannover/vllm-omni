@@ -13,7 +13,7 @@ from vllm_omni.diffusion.data import DiffusionOutput, OmniDiffusionConfig
 from vllm_omni.diffusion.models.pi.common import pipeline as pipeline_helpers
 from vllm_omni.diffusion.models.spirit.config import CAMERA_KEYS, STATE_KEY, SpiritInferenceContract
 from vllm_omni.diffusion.models.spirit.reference import SpiritVLAPolicy
-from vllm_omni.diffusion.request import OmniDiffusionRequest
+from vllm_omni.diffusion.request import DUMMY_DIFFUSION_REQUEST_ID, OmniDiffusionRequest
 
 SUPPORTED_DTYPES = (torch.float32, torch.bfloat16)
 _spirit_post_process = pipeline_helpers.identity_post_process
@@ -172,6 +172,16 @@ class SpiritPipeline(nn.Module):
         del kwargs
         extra_args = getattr(req.sampling_params, "extra_args", None) or {}
         robot_obs = extra_args.get("robot_obs")
+        if robot_obs is None and getattr(req, "request_id", None) == DUMMY_DIFFUSION_REQUEST_ID:
+            # DiffusionEngine submits an observation-free request during startup
+            # warmup, mirroring the other action-policy pipelines.
+            return DiffusionOutput(
+                output={
+                    "actions": np.zeros(
+                        (self.contract.action_horizon, self.contract.action_dim), dtype=np.float32
+                    )
+                }
+            )
         if robot_obs is None:
             return DiffusionOutput(error="SpiritPipeline.forward requires sampling_params.extra_args['robot_obs'].")
         requested_steps = pipeline_helpers.resolve_num_inference_steps(req.sampling_params)

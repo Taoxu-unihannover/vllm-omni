@@ -562,7 +562,10 @@ class SpiritVLAPolicy(nn.Module):
         self.num_noise_per_sample = self.config.num_noise_per_sample
         self.vlm_hidden_size = vlm_hidden_size
         self.dit_hidden_size = config.dit_hidden_size
-        self.config.proj_width = self.qwen.language_model.embed_tokens.embedding_dim
+        # transformers 5 wraps the backbone under ``qwen.model`` while earlier
+        # releases exposed ``qwen.language_model`` directly. Resolve through
+        # the stable public embedding accessor for both layouts.
+        self.config.proj_width = self.qwen.get_input_embeddings().embedding_dim
 
     # ----------------------------- Backbone helpers -----------------------------
     def _encode_vision(self, batch: dict) -> torch.Tensor:

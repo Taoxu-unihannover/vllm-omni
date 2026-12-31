@@ -303,6 +303,11 @@ _DIFFUSION_MODELS = {
         "pipeline_pi0",
         "Pi0Pipeline",
     ),
+    "SpiritPipeline": (
+        "spirit",
+        "pipeline_spirit",
+        "SpiritPipeline",
+    ),
     "Pi05Pipeline": (
         "pi.pi05",
         "pipeline_pi05",
@@ -923,6 +928,7 @@ _DIFFUSION_POST_PROCESS_FUNCS = {
     "MingImageDiffusionPipeline": "get_ming_image_post_process_func",
     "InternVLAA1Pipeline": "get_internvla_a1_post_process_func",
     "Pi0Pipeline": "get_pi0_post_process_func",
+    "SpiritPipeline": "get_spirit_post_process_func",
     "Pi05Pipeline": "get_pi05_post_process_func",
     "LongCatImageEditPipeline": "get_longcat_image_post_process_func",
     "StableDiffusion3Pipeline": "get_sd3_image_post_process_func",

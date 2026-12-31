@@ -41,6 +41,7 @@ from vllm_omni.diffusion.models.physis.ltx.pipeline_config import PHYSIS_LTX_PIP
 from vllm_omni.diffusion.models.physis.wan.pipeline_config import PHYSIS_WAN_PIPELINE
 from vllm_omni.diffusion.models.pi0_pipeline_config import PI0_PIPELINE
 from vllm_omni.diffusion.models.pi05_pipeline_config import PI05_PIPELINE
+from vllm_omni.diffusion.models.spirit_pipeline_config import SPIRIT_PIPELINE
 from vllm_omni.model_executor.models.abot_world.pipeline import ABOT_WORLD_PIPELINE
 from vllm_omni.model_executor.models.ace_music_flash.pipeline import ACE_MUSIC_V1_FLASH_PIPELINE
 from vllm_omni.model_executor.models.alpamayo2_edge.pipeline import ALPAMAYO2_EDGE_PIPELINE
@@ -304,6 +305,7 @@ OMNI_PIPELINES: dict[str, PipelineConfig | PipelineResolverFunc] = {
     "physis_ltx": PHYSIS_LTX_PIPELINE,
     "physis_wan": PHYSIS_WAN_PIPELINE,
     "pi0": PI0_PIPELINE,
+    "spirit": SPIRIT_PIPELINE,
     "pi05": PI05_PIPELINE,
     "qwen2_5_omni": QWEN2_5_OMNI_PIPELINE,
     # Upstream get_config unwraps thinker-nested checkpoints, so the same

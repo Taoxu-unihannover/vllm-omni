@@ -46,6 +46,7 @@ from .utils import (
     no_stats_error_str,
     get_user_prompt,
 )
+from .qwen3_vl_numeric_compat import restore_qwen3_vl_reference_numeric_order
 
 try:
     # transformers >= 4.57.0
@@ -542,6 +543,7 @@ class SpiritVLAPolicy(nn.Module):
                 attn_implementation=config.attention_implementation,
                 dtype=torch.float32,
             )
+        restore_qwen3_vl_reference_numeric_order(self.qwen)
         self.image_processor = AutoProcessor.from_pretrained(self.config.backbone).image_processor
 
         dit_config = BaseDiTConfig(

@@ -118,6 +118,24 @@ def _looks_like_praxis1(model_name: str, *, revision: str | None = None) -> bool
     return isinstance(cfg, Mapping) and cfg.get("model_type") == "praxis"
 
 
+def _looks_like_spirit(model_name: str, *, revision: str | None = None) -> bool:
+    """Recognize Spirit VLA's native config without importing its runtime."""
+    try:
+        cfg = get_hf_file_to_dict("config.json", model_name, revision=revision)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(cfg, Mapping) or cfg.get("type") != "spirit_vla":
+        return False
+    inputs = cfg.get("input_features")
+    outputs = cfg.get("output_features")
+    return (
+        isinstance(inputs, Mapping)
+        and isinstance(outputs, Mapping)
+        and "observation.state" in inputs
+        and "action" in outputs
+    )
+
+
 def _looks_like_flux3(model_name: str, config: Mapping | None = None, *, revision: str | None = None) -> bool:
     """Detect the Flux3 package schema."""
     from vllm_omni.diffusion.utils.flux3_package import _is_flux3_package_config
@@ -153,6 +171,8 @@ def resolve_native_diffusion_model_class(model_name: str) -> str | None:
         return "Magi2Pipeline"
     if _looks_like_stable_audio_3(model_name):
         return "StableAudio3Pipeline"
+    if _looks_like_spirit(model_name):
+        return "SpiritPipeline"
     if resolve_checkpoint(model_name) is not None:
         return "VideoDepthAnythingPipeline"
     if resolve_variant(model_name) is not None:

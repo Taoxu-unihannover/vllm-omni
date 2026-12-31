@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -6,6 +7,7 @@ import torch
 
 from vllm_omni.diffusion.models.spirit.config import CAMERA_KEYS, STATE_KEY, SpiritInferenceContract
 from vllm_omni.diffusion.models.spirit.pipeline_spirit import SpiritPipeline
+from vllm_omni.diffusion.utils.hf_utils import resolve_native_diffusion_model_class
 
 
 class _SpyPolicy:
@@ -100,3 +102,13 @@ def test_sequential_requests_preserve_sample_identity():
     recorded_states = [float(call[0][STATE_KEY][0, 0]) for call in pipeline.model.calls]
     assert recorded_states == [1.0, 2.0, 1.0]
     np.testing.assert_array_equal(first_output.output["actions"], repeated_output.output["actions"])
+
+
+def test_resolves_native_spirit_checkpoint(tmp_path):
+    config = {
+        "type": "spirit_vla",
+        "input_features": {"observation.state": {"type": "STATE", "shape": [14]}},
+        "output_features": {"action": {"type": "ACTION", "shape": [14]}},
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    assert resolve_native_diffusion_model_class(str(tmp_path)) == "SpiritPipeline"

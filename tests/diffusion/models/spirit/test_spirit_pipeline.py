@@ -163,3 +163,36 @@ def test_initialize_model_restores_float32_after_loader_dtype(monkeypatch):
     finally:
         torch.set_default_dtype(previous)
     assert policy.weight.dtype == torch.float32
+
+
+def test_from_pretrained_converts_before_loading_weights(monkeypatch, tmp_path):
+    from vllm_omni.diffusion.models.spirit.reference import modeling_spirit_vla
+
+    class _Policy(modeling_spirit_vla.SpiritVLAPolicy):
+        def __init__(self, config):
+            torch.nn.Module.__init__(self)
+            self.config = config
+            self.weight = torch.nn.Parameter(torch.ones(1))
+            self.loaded_dtype = None
+
+        def load_state_dict(self, state_dict, strict):
+            self.loaded_dtype = self.weight.dtype
+            return super().load_state_dict(state_dict, strict=strict)
+
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "model.safetensors").write_bytes(b"stub")
+    monkeypatch.setattr(
+        modeling_spirit_vla,
+        "safe_load_file",
+        lambda *args, **kwargs: {"weight": torch.tensor([3.0], dtype=torch.float32)},
+    )
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        policy = _Policy.from_pretrained(str(tmp_path))
+    finally:
+        torch.set_default_dtype(previous)
+
+    assert policy.loaded_dtype == torch.float32
+    assert policy.weight.dtype == torch.float32
+    assert policy.weight.item() == 3.0

@@ -911,7 +911,10 @@ class SpiritVLAPolicy(nn.Module):
                     if config.attention_implementation == "eager":
                         config.attention_implementation = "flash_attention_2"
 
-        model = cls(config)
+        # Load the fp32 safetensors into fp32 parameters even when the caller
+        # has a bf16 default dtype (for example the diffusion worker loader).
+        # Converting after load_state_dict cannot undo the rounded weights.
+        model = cls(config).float()
         weight_path = os.path.join(ckpt_path, "model.safetensors")
         if not os.path.exists(weight_path):
             raise FileNotFoundError(f"model.safetensors not found in {ckpt_path}")
